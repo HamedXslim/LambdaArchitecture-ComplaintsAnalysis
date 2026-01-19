@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Complaints Dashboard - Lambda Architecture</title>
+    <script type="text/javascript" src="js/jquery-1.12.4.min.js"></script>
+    <script type="text/javascript" src="js/sockjs-1.1.1.min.js"></script>
+    <script type="text/javascript" src="js/stomp.min.js"></script>
+    <script type="text/javascript" src="https://www.gstatic.com/charts/loader.js"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@4.3.1/dist/css/bootstrap.min.css">
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #f5f5f5;
+            padding: 20px;
+        }
+        h1 {
+            text-align: center;
+            color: #333;
+            margin-bottom: 30px;
+        }
+        .stats-container {
+            background: white;
+            border-radius: 8px;
+            padding: 20px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        .stat-box {
+            text-align: center;
+            padding: 20px;
+            background: #f8f9fa;
+            border-radius: 5px;
+            margin: 10px;
+        }
+        .stat-number {
+            font-size: 48px;
+            font-weight: bold;
+            color: #007bff;
+        }
+        .stat-label {
+            font-size: 18px;
+            color: #666;
+            margin-top: 10px;
+        }
+        .chart-container {
+            background: white;
+            border-radius: 8px;
+            padding: 20px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        .chart-title {
+            font-size: 24px;
+            font-weight: bold;
+            margin-bottom: 20px;
+            color: #333;
+        }
+        .status {
+            text-align: center;
+            padding: 10px;
+            border-radius: 5px;
+            margin-bottom: 20px;
+        }
+        .connected {
+            background-color: #d4edda;
+            color: #155724;
+        }
+        .disconnected {
+            background-color: #f8d7da;
+            color: #721c24;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🌍 Complaints Dashboard - Lambda Architecture</h1>
+        <div id="status" class="status disconnected">Connecting to WebSocket...</div>
+
+        <div class="row">
+            <div class="col-md-4">
+                <div class="stat-box">
+                    <div class="stat-number" id="totalComplaints">0</div>
+                    <div class="stat-label">Total Complaints</div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="stat-box">
+                    <div class="stat-number" id="cityCount">0</div>
+                    <div class="stat-label">Cities</div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="stat-box">
+                    <div class="stat-number" id="typeCount">0</div>
+                    <div class="stat-label">Complaint Types</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="row">
+            <div class="col-md-6">
+                <div class="chart-container">
+                    <div class="chart-title">Complaints by City</div>
+                    <div id="cityChart" style="height: 400px;"></div>
+                </div>
+            </div>
+            <div class="col-md-6">
+                <div class="chart-container">
+                    <div class="chart-title">Complaints by Type</div>
+                    <div id="typeChart" style="height: 400px;"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Environmental Impact Scores Section -->
+        <div class="row">
+            <div class="col-md-12">
+                <div class="chart-container">
+                    <div class="chart-title">🌱 Environmental Impact Analysis (Batch Layer)</div>
+                    <div id="environmentalTable" style="overflow-x: auto;">
+                        <table class="table table-striped table-hover">
+                            <thead class="thead-dark">
+                                <tr>
+                                    <th>Borough</th>
+                                    <th>City</th>
+                                    <th>Impact Score</th>
+                                    <th>Total Complaints</th>
+                                    <th>High Impact</th>
+                                    <th>Medium Impact</th>
+                                    <th>Low Impact</th>
+                                    <th>Category</th>
+                                    <th>Recommendation</th>
+                                </tr>
+                            </thead>
+                            <tbody id="environmentalTableBody">
+                                <tr><td colspan="9" style="text-align:center;">Loading environmental data...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="row">
+            <div class="col-md-12">
+                <div class="chart-container">
+                    <div class="chart-title">Environmental Score Distribution</div>
+                    <div id="environmentalChart" style="height: 400px;"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script type="text/javascript">
+        var stompClient = null;
+
+        // Load Google Charts
+        google.charts.load('current', {'packages':['corechart', 'bar']});
+        google.charts.setOnLoadCallback(connect);
+
+        function connect() {
+            var socket = new SockJS('/stomp');
+            stompClient = Stomp.over(socket);
+            stompClient.connect({}, function(frame) {
+                console.log('Connected: ' + frame);
+                updateStatus(true);
+                stompClient.subscribe('/topic/complaints', function(message) {
+                    displayData(JSON.parse(message.body));
+                });
+            }, function(error) {
+                console.log('Error: ' + error);
+                updateStatus(false);
+                // Retry connection after 5 seconds
+                setTimeout(connect, 5000);
+            });
+        }
+
+        function updateStatus(connected) {
+            var statusDiv = document.getElementById('status');
+            if (connected) {
+                statusDiv.className = 'status connected';
+                statusDiv.textContent = '✓ Connected - Receiving real-time data';
+            } else {
+                statusDiv.className = 'status disconnected';
+                statusDiv.textContent = '✗ Disconnected - Trying to reconnect...';
+            }
+        }
+
+        function displayData(data) {
+            console.log('Received data:', data);
+
+            // Update statistics
+            document.getElementById('totalComplaints').textContent = data.totalComplaints || 0;
+            document.getElementById('cityCount').textContent = Object.keys(data.cityStats || {}).length;
+            document.getElementById('typeCount').textContent = Object.keys(data.typeStats || {}).length;
+
+            // Draw charts
+            drawCityChart(data.cityStats);
+            drawTypeChart(data.typeStats);
+            
+            // Display environmental scores
+            displayEnvironmentalScores(data.environmentalScores || []);
+            drawEnvironmentalChart(data.environmentalScores || []);
+        }
+
+        function drawCityChart(cityStats) {
+            if (!cityStats || Object.keys(cityStats).length === 0) {
+                document.getElementById('cityChart').innerHTML = '<p style="text-align:center;">No data available</p>';
+                return;
+            }
+
+            var dataArray = [['City', 'Complaints']];
+            for (var city in cityStats) {
+                dataArray.push([city, cityStats[city]]);
+            }
+
+            var data = google.visualization.arrayToDataTable(dataArray);
+
+            var options = {
+                legend: { position: 'none' },
+                colors: ['#007bff'],
+                hAxis: { title: 'Number of Complaints' },
+                vAxis: { title: 'City' }
+            };
+
+            var chart = new google.visualization.BarChart(document.getElementById('cityChart'));
+            chart.draw(data, options);
+        }
+
+        function drawTypeChart(typeStats) {
+            if (!typeStats || Object.keys(typeStats).length === 0) {
+                document.getElementById('typeChart').innerHTML = '<p style="text-align:center;">No data available</p>';
+                return;
+            }
+
+            var dataArray = [['Type', 'Complaints']];
+            for (var type in typeStats) {
+                dataArray.push([type, typeStats[type]]);
+            }
+
+            var data = google.visualization.arrayToDataTable(dataArray);
+
+            var options = {
+                legend: { position: 'none' },
+                colors: ['#28a745'],
+                pieHole: 0.4,
+            };
+
+            var chart = new google.visualization.PieChart(document.getElementById('typeChart'));
+            chart.draw(data, options);
+        }
+
+        function displayEnvironmentalScores(scores) {
+            var tbody = document.getElementById('environmentalTableBody');
+            
+            if (!scores || scores.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;">No environmental data available yet. Data will appear after batch processing.</td></tr>';
+                return;
+            }
+
+            // Sort by score descending (worst first)
+            scores.sort(function(a, b) { return (b.score || 0) - (a.score || 0); });
+
+            var html = '';
+            for (var i = 0; i < scores.length; i++) {
+                var score = scores[i];
+                var categoryColor = '';
+                if (score.category === 'Critical') categoryColor = 'background-color: #f8d7da;';
+                else if (score.category === 'High Risk') categoryColor = 'background-color: #fff3cd;';
+                else if (score.category === 'Moderate') categoryColor = 'background-color: #d1ecf1;';
+                else categoryColor = 'background-color: #d4edda;';
+
+                html += '<tr style="' + categoryColor + '">';
+                html += '<td><strong>' + (score.location || 'N/A') + '</strong></td>';
+                html += '<td>' + (score.city || 'N/A') + '</td>';
+                html += '<td><strong>' + (score.score || 0).toFixed(2) + '</strong></td>';
+                html += '<td>' + (score.totalComplaints || 0) + '</td>';
+                html += '<td>' + (score.highImpactCount || 0) + '</td>';
+                html += '<td>' + (score.mediumImpactCount || 0) + '</td>';
+                html += '<td>' + (score.lowImpactCount || 0) + '</td>';
+                html += '<td><span class="badge badge-' + getCategoryBadge(score.category) + '">' + (score.category || 'N/A') + '</span></td>';
+                html += '<td><small>' + (score.recommendation || 'N/A') + '</small></td>';
+                html += '</tr>';
+            }
+            tbody.innerHTML = html;
+        }
+
+        function getCategoryBadge(category) {
+            if (category === 'Critical') return 'danger';
+            if (category === 'High Risk') return 'warning';
+            if (category === 'Moderate') return 'info';
+            return 'success';
+        }
+
+        function drawEnvironmentalChart(scores) {
+            if (!scores || scores.length === 0) {
+                document.getElementById('environmentalChart').innerHTML = '<p style="text-align:center;">No environmental data available</p>';
+                return;
+            }
+
+            // Sort and take top 10
+            scores.sort(function(a, b) { return (b.score || 0) - (a.score || 0); });
+            var topScores = scores.slice(0, 10);
+
+            var dataArray = [['Location', 'Environmental Impact Score', { role: 'style' }]];
+            for (var i = 0; i < topScores.length; i++) {
+                var score = topScores[i];
+                var color = '#28a745'; // Green (Low)
+                if (score.score >= 4.0) color = '#dc3545'; // Red (Critical)
+                else if (score.score >= 3.0) color = '#ffc107'; // Yellow (High)
+                else if (score.score >= 2.0) color = '#17a2b8'; // Blue (Moderate)
+                
+                dataArray.push([score.location + ' (' + score.city + ')', score.score, color]);
+            }
+
+            var data = google.visualization.arrayToDataTable(dataArray);
+
+            var options = {
+                legend: { position: 'none' },
+                hAxis: { 
+                    title: 'Environmental Impact Score',
+                    minValue: 0,
+                    maxValue: 5
+                },
+                vAxis: { title: 'Borough' }
+            };
+
+            var chart = new google.visualization.BarChart(document.getElementById('environmentalChart'));
+            chart.draw(data, options);
+        }
+
+        // Disconnect on page unload
+        window.addEventListener('beforeunload', function() {
+            if (stompClient !== null) {
+                stompClient.disconnect();
+            }
+        });
+    </script>
+</body>
+</html>

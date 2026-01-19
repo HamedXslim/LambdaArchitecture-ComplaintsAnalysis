@@ -1,0 +1,190 @@
+╔═══════════════════════════════════════════════════════════════════════════╗
+║                   LAMBDA ARCHITECTURE - DOCKER COMPONENTS                 ║
+╚═══════════════════════════════════════════════════════════════════════════╝
+
+┌─────────────────────────────────────────────────────────────────────────┐
+│                          DATA INGESTION LAYER                            │
+├─────────────────────────────────────────────────────────────────────────┤
+│                                                                          │
+│  CSV Files (data/)                                                      │
+│  ├─ London_complaints.csv                                               │
+│  ├─ New_York_complaints.csv                                             │
+│  └─ Paris_complaints.csv                                                │
+│           │                                                              │
+│           ▼                                                              │
+│  ┌────────────────────┐                                                 │
+│  │  kafka-producer    │  (container)                                    │
+│  │  Java Application  │                                                 │
+│  │  - Reads CSV files │                                                 │
+│  │  - Produces JSON   │                                                 │
+│  └─────────┬──────────┘                                                 │
+│            │                                                              │
+└────────────┼──────────────────────────────────────────────────────────┘
+             │
+             ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│                         MESSAGE STREAMING LAYER                          │
+├─────────────────────────────────────────────────────────────────────────┤
+│                                                                          │
+│  ┌──────────────────┐        ┌──────────────────┐                      │
+│  │  zookeeper-iot   │◄───────┤   kafka-iot      │                      │
+│  │  Port: 2181      │        │   Ports: 9092,   │                      │
+│  │  Coordination    │        │         29092    │                      │
+│  └──────────────────┘        │   Topic:         │                      │
+│                               │   complaint-data │                      │
+│                               └────────┬─────────┘                      │
+│                                        │                                 │
+└────────────────────────────────────────┼─────────────────────────────────┘
+                                         │
+                                         ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│                        PROCESSING LAYER (SPARK)                          │
+├─────────────────────────────────────────────────────────────────────────┤
+│                                                                          │
+│  ┌──────────────────────────────────────────────────────┐              │
+│  │            spark-master (container)                   │              │
+│  │            Port: 7077, 8080, 4040                    │              │
+│  │            Image: bde2020/spark-master:3.0.0         │              │
+│  │                                                       │              │
+│  │   ComplaintStreamProcessor.java                      │              │
+│  │   ├─ Consumes from: kafka:9092                      │              │
+│  │   ├─ Micro-batch: 10 seconds                        │              │
+│  │   └─ Parallel Processing:                           │              │
+│  │       │                                              │              │
+│  │       ├─────────────────┬────────────────────┐      │              │
+│  │       ▼                 ▼                    ▼      │              │
+│  │   Speed Layer      Batch Layer        Aggregations  │              │
+│  │   (Real-time)      (Historical)       (Statistics)  │              │
+│  └───────┬──────────────────┬──────────────────┬───────┘              │
+│          │                  │                  │                       │
+│  ┌──────────────────┐       │                  │                       │
+│  │ spark-worker-1   │       │                  │                       │
+│  │ Port: 8081       │       │                  │                       │
+│  └──────────────────┘       │                  │                       │
+│                              │                  │                       │
+└──────────────────────────────┼──────────────────┼───────────────────────┘
+                               │                  │
+                               ▼                  ▼
+┌──────────────────────────────────────────────────────────────────────────┐
+│                          STORAGE LAYER                                    │
+├──────────────────────────────────────────────────────────────────────────┤
+│                                                                           │
+│  SPEED LAYER (Real-time)             BATCH LAYER (Historical)           │
+│  ┌────────────────────┐              ┌──────────────────────┐           │
+│  │  cassandra-iot     │              │    namenode          │           │
+│  │  IP: 172.23.0.6    │              │    Port: 8020, 9870  │           │
+│  │  Port: 9042        │              │    HDFS NameNode     │           │
+│  │                    │              └──────────┬───────────┘           │
+│  │  Keyspace:         │                         │                       │
+│  │  complaintdata     │              ┌──────────▼───────────┐           │
+│  │    keyspace        │              │    datanode          │           │
+│  │                    │              │    Ports: 50075,     │           │
+│  │  Tables:           │              │           50010      │           │
+│  │  ├─ complaints     │              │    HDFS DataNode     │           │
+│  │  ├─ city_stats     │              │                      │           │
+│  │  └─ type_stats     │              │  Storage:            │           │
+│  └─────────┬──────────┘              │  /lambda-arch/       │           │
+│            │                         │  ├─ complaints/      │           │
+│            │                         │  ├─ city_stats/      │           │
+│            │                         │  └─ type_stats/      │           │
+│            │                         └──────────────────────┘           │
+└────────────┼──────────────────────────────────────────────────────────────┘
+             │
+             ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│                         SERVING LAYER                                    │
+├─────────────────────────────────────────────────────────────────────────┤
+│                                                                          │
+│  ┌────────────────────────────────────────────┐                        │
+│  │           dashboard (container)             │                        │
+│  │           Port: 3000                        │                        │
+│  │           Spring Boot Application           │                        │
+│  │                                             │                        │
+│  │   ComplaintDataDashboard.java               │                        │
+│  │   ├─ Connects to: cassandra:9042           │                        │
+│  │   ├─ WebSocket: /topic/complaints          │                        │
+│  │   ├─ Push interval: 10 seconds             │                        │
+│  │   └─ Serves: complaints.html                │                        │
+│  └──────────────────┬──────────────────────────┘                        │
+│                     │                                                    │
+└─────────────────────┼────────────────────────────────────────────────────┘
+                      │
+                      ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│                        PRESENTATION LAYER                                │
+├─────────────────────────────────────────────────────────────────────────┤
+│                                                                          │
+│   Web Browser: http://localhost:3000/complaints.html                   │
+│   ├─ City Stats Bar Chart                                              │
+│   ├─ Type Stats Pie Chart                                              │
+│   └─ Real-time updates via WebSocket                                   │
+│                                                                          │
+└─────────────────────────────────────────────────────────────────────────┘
+
+╔═══════════════════════════════════════════════════════════════════════════╗
+║                          DOCKER NETWORK DETAILS                           ║
+╚═══════════════════════════════════════════════════════════════════════════╝
+
+Network Name: netw
+Subnet: 172.23.0.0/24
+Driver: bridge
+
+Container Networking:
+├─ zookeeper-iot      → zookeeper:2181
+├─ kafka-iot          → kafka:9092, kafka:29092
+├─ cassandra-iot      → cassandra:9042 (Fixed IP: 172.23.0.6)
+├─ spark-master       → spark-master:7077, spark-master:8080
+├─ spark-worker-1     → spark-worker-1:8081
+├─ namenode           → namenode:8020, namenode:9870
+├─ datanode           → datanode:50075, datanode:50010
+├─ kafka-producer     → (no exposed port, internal only)
+└─ dashboard          → localhost:3000 (HOST accessible)
+
+╔═══════════════════════════════════════════════════════════════════════════╗
+║                           DATA FLOW SUMMARY                               ║
+╚═══════════════════════════════════════════════════════════════════════════╝
+
+1. CSV Files → kafka-producer (reads from /data/)
+2. kafka-producer → kafka:9092 (topic: complaint-data)
+3. kafka:9092 → spark-master (Spark Streaming with 10s micro-batches)
+4. spark-master → cassandra:9042 (Speed Layer - real-time writes)
+5. spark-master → namenode:8020 (Batch Layer - HDFS writes)
+6. cassandra:9042 → dashboard (reads every 10s)
+7. dashboard → Browser (WebSocket push at localhost:3000)
+
+╔═══════════════════════════════════════════════════════════════════════════╗
+║                      LAMBDA ARCHITECTURE LAYERS                           ║
+╚═══════════════════════════════════════════════════════════════════════════╝
+
+┌─────────────────────────────────────────────────────────────┐
+│ SPEED LAYER (Low Latency)                                   │
+│ ├─ Processing: spark-master (Spark Streaming)              │
+│ ├─ Storage: cassandra-iot (NoSQL)                          │
+│ └─ Latency: < 10 seconds                                    │
+└─────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────┐
+│ BATCH LAYER (High Throughput)                               │
+│ ├─ Processing: spark-master (Same job, parallel)           │
+│ ├─ Storage: namenode + datanode (HDFS)                     │
+│ └─ Purpose: Complete historical data archive                │
+└─────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────┐
+│ SERVING LAYER (Query Interface)                             │
+│ ├─ Application: dashboard (Spring Boot)                     │
+│ ├─ Data Source: cassandra-iot (reads from Speed Layer)     │
+│ ├─ Protocol: WebSocket (STOMP)                             │
+│ └─ Update: Every 10 seconds                                 │
+└─────────────────────────────────────────────────────────────┘
+
+╔═══════════════════════════════════════════════════════════════════════════╗
+║                            IMPORTANT NOTES                                ║
+╚═══════════════════════════════════════════════════════════════════════════╝
+
+✓ NO LOCALHOST inside containers - all use Docker service names
+✓ Speed and Batch layers run IN PARALLEL in each micro-batch
+✓ All 11 services run in Docker containers
+✓ Only port 3000 exposed to host for dashboard access
+✓ Data persistence: Cassandra (speed) + HDFS (batch)
+✓ Real-time updates via WebSocket (no manual refresh needed)

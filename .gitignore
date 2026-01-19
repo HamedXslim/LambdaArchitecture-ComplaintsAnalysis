@@ -1,0 +1,22 @@
+# Maven build directories
+target/
+*/target/
+
+# IDE files
+.idea/
+.vscode/
+*.iml
+.classpath
+.project
+.settings/
+
+# Compiled files
+*.class
+*.jar
+*.war
+
+# Data directories
+data/
+
+# Logs
+*.log
